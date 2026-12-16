@@ -13,7 +13,6 @@ from datetime import datetime, timedelta
 from prodamus_hmac import HmacHelper, flatten_form, parse_bracket_form
 from aiogram import Bot, Dispatcher, F, types, BaseMiddleware
 from aiogram.filters import CommandStart, StateFilter
-from aiogram.filters.chat_member_updated import ChatMemberUpdatedFilter, JOIN_TRANSITION, LEAVE_TRANSITION
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -35,8 +34,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 OWNER_ID = int(os.getenv("OWNER_ID", 1745568601))
 MARIYA_ID = int(os.getenv("MARIYA_ID", 7875791813))
 ADMIN_ID = int(os.getenv("ADMIN_ID", MARIYA_ID))
-
-CHANNEL_ID = int(os.getenv("CHANNEL_ID", "0"))
 
 PRODAMUS_URL = os.getenv("PRODAMUS_URL")
 PRODAMUS_SECRET = os.getenv("PRODAMUS_SECRET")
@@ -152,11 +149,12 @@ def _reschedule_retention_for_user(telegram_id: int):
             return
 
         if db.has_active_subscription(user):
-            tariff = user.get("scanner_tariff")
-            exp = user.get("scanner_expires_at")
-            if tariff and exp:
-                db.schedule_renewal_notification(telegram_id, tariff, exp)
-                logger.info(f"📅 Renewal rescheduled for {telegram_id} ({tariff})")
+            if user.get("scans_remaining") is None:
+                tariff = user.get("scanner_tariff")
+                exp = user.get("scanner_expires_at")
+                if tariff and exp:
+                    db.schedule_renewal_notification(telegram_id, tariff, exp)
+                    logger.info(f"📅 Renewal rescheduled for {telegram_id} ({tariff})")
             return
 
         # Отвальные — не чаще раза в 7 дней
@@ -275,20 +273,6 @@ def get_user_tariff(user: dict) -> str:
     return "free"
 
 
-CHECKUP_BTN_TEXT = "🎁 Чекап за 1 499 рублей"
-CHECKUP_VARIANTS = (
-    CHECKUP_BTN_TEXT,
-    "🎁 Чекап за 1 499 ₽",
-    "🎁 Чекап за 1499 ₽",
-    "🎁 Чекап за 1 499 рублей",
-    "🎁 Чекап за 1499 рублей",
-    "🎁 Чекап за 1499рублей",
-    "🎁 Чекап + 20 000 бонусов",
-    "🎁 Чекап + 15 000 бонусов",
-)
-CHECKUP_ARTICLE_URL = "https://telegra.ph/Kak-projti-polnyj-chekap-na-50-pokazatelej-za-1-990--vmesto-4-422--i-poluchit-20-000-bonusov-11-17"
-
-
 def get_mode_keyboard():
     return ReplyKeyboardMarkup(keyboard=[
         [KeyboardButton(text="🔍 Проверить новое средство")],
@@ -341,25 +325,40 @@ def get_mariya_payment_keyboard(user_name: str, user_id: int):
 
 
 PAYWALL_TEXT = (
-    "<b>Выберите формат работы:</b>\n\n"
-    "⚡ <b>Тест-драйв сканера (7 проверок) — 99 ₽</b>\n"
-    "Проверка 7 любых баночек (по фото или с ЗЯ, WB, Ozon) под профиль вашей кожи в течение 3 дней.\n"
-    "Только сканер, без доступа в закрытый клуб.\n\n"
-    "💳 <b>Базовый + Закрытый клуб (30 дней) — 1 000 ₽ (хит)</b>\n"
-    "Безлимитная проверка любых средств (по фото и в ЗЯ, WB, Ozon) на 30 дней.\n"
-    "Доступ в закрытый клуб Skin Protokol: готовые рабочие связки, ссылки на магазины со спецпредложениями, «чёрный список» пустышек и обратная связь.\n\n"
-    "💎 <b>Полный протокол + Клуб (30 дней) — 2 500 ₽</b>\n"
-    "Всё, что в «Базовом», плюс: Роман запоминает все ваши средства, находит конфликты активов (чтобы не сжечь кожу) и показывает, чего не хватает в уходе.\n\n"
-    "💡 <i>Одна случайно купленная сыворотка-пустышка стоит от 2 500 ₽ — доступ окупается с первой же забракованной банки.</i>"
+    "<b>Выберите пакет проверок:</b>\n\n"
+    "⚡ <b>Тест-драйв (7 проверок) — 99 ₽</b>\n"
+    "Проверка 7 любых средств (по фото или с ЗЯ, WB, Ozon) под профиль вашей кожи. "
+    "Без сборки единого протокола.\n\n"
+    "💳 <b>Базовый пакет (50 проверок) — 1 000 ₽ (хит)</b>\n"
+    "50 проверок любых средств (по фото и в ЗЯ, WB, Ozon) под профиль вашей кожи. "
+    "Хватит на аудит всей домашней полки и дальнейшие покупки без ограничений по дням.\n\n"
+    "💎 <b>Полный протокол (70 проверок) — 2 500 ₽</b>\n"
+    "70 проверок + Роман запоминает все ваши средства, находит конфликты активов "
+    "(чтобы не сжечь кожу) и показывает, чего не хватает в системе ухода.\n\n"
+    "💡 <i>Одна случайно купленная сыворотка-пустышка стоит от 2 500 ₽ — пакет окупается с первой же забракованной банки.</i>"
 )
 
 WARMUP_TEXT = (
     "🤖 Роман Андреевич: В будущем вы сможете продолжить работу со мной в удобном формате:\n\n"
-    "⚡ <b>Тест-драйв сканера (7 проверок) — 99 ₽</b> — только сканер, без закрытого клуба.\n"
-    "💳 <b>Базовый + Закрытый клуб (30 дней) — 1 000 ₽</b> — безлимит + закрытый клуб Skin Protokol.\n"
-    "💎 <b>Полный протокол + Клуб (30 дней) — 2 500 ₽</b> — ведение всей косметички + закрытый клуб.\n\n"
+    "⚡ <b>Тест-драйв (7 проверок) — 99 ₽</b> — базовый сканер составов.\n"
+    "💳 <b>Базовый пакет (50 проверок) — 1 000 ₽</b> — 50 проверок под профиль вашей кожи.\n"
+    "💎 <b>Полный протокол (70 проверок) — 2 500 ₽</b> — 70 проверок + ведение всей косметички и контроль конфликтов.\n\n"
     "🎁 Но у вас осталась еще 1 бесплатная попытка! Какую категорию проверим следующей?"
 )
+
+
+def get_tariff_buttons(include_trial: bool = True, protocol_first: bool = False) -> list:
+    trial_btn = [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")]
+    audit_btn = [InlineKeyboardButton(text="💳 Базовый (50 проверок) — 1 000 ₽", callback_data="pay_audit_30")]
+    protocol_btn = [InlineKeyboardButton(text="💎 Протокол (70 проверок + система) — 2 500 ₽", callback_data="pay_restore_90")]
+    rows = []
+    if include_trial:
+        rows.append(trial_btn)
+    if protocol_first:
+        rows.extend([protocol_btn, audit_btn])
+    else:
+        rows.extend([audit_btn, protocol_btn])
+    return rows
 
 
 async def send_paywall(message: types.Message):
@@ -368,14 +367,11 @@ async def send_paywall(message: types.Message):
     user_name = db.get_user_name(tid) or "Клиент"
     text_q = f"Здравствуйте, Мария! Я оплатил(а) доступ, но бот не открылся. Мой ID: #{tid}, Имя: {user_name}."
     url_q = f"https://t.me/{MARIYA_USERNAME}?text={urllib.parse.quote(text_q)}"
+    rows = get_tariff_buttons(include_trial=True)
+    rows.append([InlineKeyboardButton(text="💬 Уже оплатили? Написать Марии", url=url_q)])
     await message.answer(
         PAYWALL_TEXT,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")],
-            [InlineKeyboardButton(text="💬 Уже оплатили? Написать Марии", url=url_q)]
-        ]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         parse_mode="HTML"
     )
 
@@ -467,9 +463,9 @@ RETENTION_TEXTS = {
     # === ПОДПИСОЧНЫЕ (планируются при оплате, не входят в retention-воронку) ===
     "no_composition_6h": "🤖 {user_name}, я вижу, вы прошли диагностику, но ещё не проверили ни одного средства.\n\nБез проверки первого состава я не могу сказать ничего конкретного о вашей реальной коже. Пришлите состав любого крема (например, того, что сейчас на полке) — это займёт 30 секунд. Я разберу его и покажу, что в нём скрыто.",
     "abandoned_cart": "🤖 {user_name}, вижу, что вы начали оформление доступа к сканеру, но оплата не завершилась.\n\nЕсли возникли технические сложности, не проходит зарубежная карта или есть сомнения по формату ухода — напишите напрямую создательнице алгоритма Марии, мы поможем и сохраним за вами условия 👇",
-    "renewal_trial": "🤖 {user_name}, завтра ваш 3-дневный тест-драйв сканера завершается.\nЕсли на вашей полке еще остались непроверенные средства или вы планируете покупки в магазине — продлите «Аудит» (33 ₽/день), чтобы сканер продолжал защищать вашу кожу от ошибок и пустышек.",
-    "renewal_audit": "🤖 {user_name}, завтра ваш доступ к сканирующему модулю закрывается.\nНе покупайте новые средства вслепую. Одно средство с жесткими ПАВами или комедогенной базой может спровоцировать воспаление и откатить результаты назад. Продлите «Аудит», чтобы я продолжил жестко фильтровать ваши покупки.\n⬆️ Или перейдите на следующий уровень: выберите «Сборку протокола». Я включу интеллектуальную память, запомню все ваши средства и выстрою из них единую безопасную систему.",
-    "renewal_protocol": "🤖 {user_name}, наши 30 дней работы подходят к концу. За 28–35 дней эпидермис проходит полный цикл обновления. Завтра ваш доступ к алгоритму закрывается.\nДавайте подведем итоги. Отметьте ниже этапы ухода, которые мы с вами уже успели закрыть безопасными, одобренными средствами:",
+    "renewal_trial": "🤖 {user_name}, проверки по тест-драйву заканчиваются.\nЕсли на вашей полке еще остались непроверенные средства или вы планируете покупки в магазине — возьмите пакет на 50 или 70 проверок, чтобы сканер продолжал защищать вашу кожу от ошибок и пустышек.",
+    "renewal_audit": "🤖 {user_name}, ваш доступ к сканирующему модулю подходит к концу.\nНе покупайте новые средства вслепую. Одно средство с жесткими ПАВами или комедогенной базой может спровоцировать воспаление и откатить результаты назад.\n⬆️ Выберите пакет проверок ниже или перейдите на «Полный протокол (70 проверок)», чтобы я запоминал все ваши средства и проверял конфликты активов.",
+    "renewal_protocol": "🤖 {user_name}, период работы подходит к завершению. Давайте подведем итоги — отметьте ниже этапы ухода, которые мы с вами уже успели закрыть безопасными, одобренными средствами:",
     "reactivation_30d": "🤖 {user_name}, срок вашего доступа истек. Сканирующий модуль отключен. Ваша текущая архитектура ухода сохранена и переведена в архив. Когда потребуется выбрать новые средства — алгоритм будет готов распаковать архив и проверить составы.",
     "reactivation_44d": "🤖 {user_name}, если самостоятельный подбор отнимает слишком много времени — снимите с себя эту задачу. Создатель алгоритма, Мария, собирает Индивидуальные Боксы вручную. Вы получаете готовую систему без необходимости вникать в химию.",
     "reactivation_75d": "🤖 {user_name}, согласно статистике расхода, за 1,5–2 месяца базовая сыворотка или крем подходят к концу. Если вы планируете покупку новых средств, помните: не покупать вслепую. Доступ к лаборатории можно возобновить в любую минуту.",
@@ -610,7 +606,7 @@ async def _send_retention_notification(telegram_id: int, notif_type: str):
     segment = None
     if "pregnancy" in tags:
         segment = "pregnancy"
-    elif any(t in tags for t in ["acne", "comedones", "problem", "seboprofit"]):
+    elif any(t in tags for t in ["acne", "comedones", "seboprofit"]):
         segment = "acne"
     elif any(t in tags for t in ["reactive", "couperose"]):
         segment = "couperose"
@@ -637,9 +633,7 @@ async def _send_retention_notification(telegram_id: int, notif_type: str):
         # Продажа услуг Марии + тарифы
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📦 Заказать бокс / протокол Марии", url=f"https://t.me/{MARIYA_USERNAME}")],
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
+            *get_tariff_buttons(include_trial=True)
         ])
     elif notif_type == "no_composition_6h":
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -647,166 +641,27 @@ async def _send_retention_notification(telegram_id: int, notif_type: str):
             [InlineKeyboardButton(text="💳 Посмотреть тарифы", callback_data="show_tariffs")]
         ])
     elif notif_type == "renewal_audit":
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💳 Продлить Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Перейти на Полный протокол (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False, protocol_first=True))
     elif notif_type == "renewal_trial":
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False))
     elif notif_type == "renewal_protocol":
         kb = build_stage_keyboard(telegram_id)
     elif notif_type == "reactivation_44d":
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📦 Заказать бокс от Марии", url=f"https://t.me/{MARIYA_USERNAME}")],
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")]
+            *get_tariff_buttons(include_trial=True)
         ])
     elif notif_type in ["reactivation_30d", "reactivation_75d"]:
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=True))
     else:
         # Остальные retention (2h..150d) — стандартные тарифы с триалом
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=True))
 
     try:
         await bot.send_message(telegram_id, text, reply_markup=kb, parse_mode="HTML")
         logger.info(f"📨 Уведомление '{notif_type}' → telegram_id={telegram_id}")
     except Exception as e:
         logger.warning(f"Не удалось отправить уведомление {notif_type} юзеру {telegram_id}: {e}")
-
-
-async def grant_channel_access(user_id: int, tariff_label: str, expires_at):
-    """Одноразовая ссылка в закрытый канал / подтверждение продления."""
-    if not CHANNEL_ID:
-        logger.warning(f"CHANNEL_ID=0, skip grant for {user_id}")
-        return
-    try:
-        member = await bot.get_chat_member(chat_id=CHANNEL_ID, user_id=user_id)
-        is_member = member.status in ("member", "administrator", "creator")
-    except Exception:
-        is_member = False
-
-    if is_member:
-        try:
-            await bot.send_message(
-                user_id,
-                f"✅ Оплата получена. Подписка «{tariff_label}» продлена до "
-                f"{expires_at.strftime('%d.%m.%Y')}. Доступ в клуб сохранён."
-            )
-            logger.info(f"✅ Channel renewed (already member): {user_id}")
-        except Exception as e:
-            logger.warning(f"send_message to {user_id} failed: {e}")
-        return
-
-    # Не в канале → разбанить (если был кикнут) + новая одноразовая ссылка
-    try:
-        await bot.unban_chat_member(chat_id=CHANNEL_ID, user_id=user_id)
-    except Exception:
-        pass
-
-    try:
-        _ts = int(expires_at.timestamp()) + 86400  # +1 день буфер
-        invite = await bot.create_chat_invite_link(
-            chat_id=CHANNEL_ID,
-            member_limit=1,
-            expire_date=_ts,
-            name=f"{tariff_label}-{user_id}"
-        )
-    except Exception as e:
-        logger.error(f"❌ create_chat_invite_link failed for {user_id}: {e}")
-        try:
-            await bot.send_message(
-                user_id,
-                "⚠️ Оплата получена, но ссылку в клуб создать не удалось. Напишите администратору."
-            )
-        except Exception:
-            pass
-        return
-
-    text = (
-        f"🎉 Оплата «{tariff_label}» получена! Доступ активирован до "
-        f"{expires_at.strftime('%d.%m.%Y')}.\n\n"
-        f"👑 Ваша персональная ссылка в закрытый клуб (одноразовая):\n"
-        f"{invite.invite_link}\n\n"
-        f"Ссылка действует до окончания подписки. Не передавайте её другим."
-    )
-    try:
-        await bot.send_message(user_id, text)
-        logger.info(f"✅ Channel invite sent to {user_id}")
-    except Exception as e:
-        logger.error(f"❌ send invite to {user_id} failed: {e}")
-
-
-async def channel_worker():
-    """Раз в час кикает пользователей с истёкшей подпиской из закрытого канала."""
-    logger.info("⏰ Channel-воркер запущен")
-    while True:
-        try:
-            expired = db.get_expired_subscriptions()
-            for tid in expired:
-                # Двойная проверка: продлил ли в последний момент?
-                fresh = db.get_user(tid)
-                if fresh and fresh.get("scanner_expires_at"):
-                    try:
-                        exp = datetime.fromisoformat(fresh["scanner_expires_at"])
-                        if exp > datetime.now():
-                            logger.info(f"⏭ {tid} renewed before kick, skip")
-                            db.clear_channel_kicked(tid)
-                            continue
-                    except Exception:
-                        pass
-
-                if not CHANNEL_ID:
-                    continue
-
-                try:
-                    await bot.ban_chat_member(chat_id=CHANNEL_ID, user_id=tid, revoke_messages=False)
-                    await bot.unban_chat_member(chat_id=CHANNEL_ID, user_id=tid)
-                    db.mark_channel_kicked(tid)
-                    logger.info(f"🚪 Kicked expired user {tid} from channel")
-                    try:
-                        await bot.send_message(
-                            tid,
-                            "⏰ Ваша подписка истекла. Доступ в закрытый клуб закрыт.\n"
-                            "Продлить и вернуться: /tariffs"
-                        )
-                    except Exception:
-                        pass
-                except Exception as e:
-                    logger.warning(f"Failed to kick {tid}: {e}")
-        except Exception as e:
-            logger.error(f"Channel worker error: {e}")
-        await asyncio.sleep(3600)
-
-
-@dp.chat_member(ChatMemberUpdatedFilter(JOIN_TRANSITION))
-async def on_user_joined_channel(event: types.ChatMemberUpdated):
-    if CHANNEL_ID and event.chat.id == CHANNEL_ID:
-        user = event.new_chat_member.user
-        logger.info(
-            f"🎉 ПОЛЬЗОВАТЕЛЬ ВСТУПИЛ В ЗАКРЫТЫЙ КАНАЛ: "
-            f"user_id={user.id} | name='{user.full_name}' | username=@{user.username or 'none'}"
-        )
-
-
-@dp.chat_member(ChatMemberUpdatedFilter(LEAVE_TRANSITION))
-async def on_user_left_channel(event: types.ChatMemberUpdated):
-    if CHANNEL_ID and event.chat.id == CHANNEL_ID:
-        user = event.old_chat_member.user
-        logger.info(
-            f"🚪 ПОЛЬЗОВАТЕЛЬ ПОКИНУЛ ЗАКРЫТЫЙ КАНАЛ: "
-            f"user_id={user.id} | name='{user.full_name}' | username=@{user.username or 'none'}"
-        )
 
 
 async def retention_worker():
@@ -834,6 +689,9 @@ async def retention_worker():
                 if notif_type.startswith("renewal_"):
                     user = db.get_user(user_id)
                     if user and db.has_active_subscription(user):
+                        if user.get("scans_remaining") is not None:
+                            db.mark_notification_sent(n["id"])
+                            continue
                         exp = user.get("scanner_expires_at")
                         if exp:
                             try:
@@ -962,13 +820,10 @@ async def handle_scanner_entry(message: types.Message, state: FSMContext, user: 
         await send_paywall(message)
 
 
-@dp.message(F.text == "/profile")
-async def cmd_profile(message: types.Message, state: FSMContext):
-    await state.clear()
-    telegram_id = message.chat.id
+def build_profile_view(telegram_id: int):
+    """Формирует текст и клавиатуру профиля (единый источник для /profile и меню)."""
     user = db.get_or_create_user(telegram_id)
     user_name = db.get_user_name(telegram_id) or "Клиент"
-
     tags_str = _translate_tags(user.get("user_tags", []))
 
     if telegram_id in UNLIMITED_IDS:
@@ -982,95 +837,92 @@ async def cmd_profile(message: types.Message, state: FSMContext):
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🗂 Моя собранная база", callback_data="btn_my_base")]
         ])
-        await message.answer(text, reply_markup=kb)
-        return
+        return text, kb, None
 
     if not db.has_active_subscription(user):
         text = (
             f"👤 Имя: {user_name}\n"
             f"Ваши диагностические маркеры: {tags_str}\n"
             f"Статус доступа: Неактивен (Использовано бесплатных проверок: {user.get('free_scans_used', 0)} из 2).\n\n"
-            f"<b>Выберите формат работы:</b>"
+            f"<b>Выберите пакет проверок:</b>"
         )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
-        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=True))
+        return text, kb, "HTML"
 
-    elif user.get("scanner_tariff") == "trial_99":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y %H:%M')
+    tariff = user.get("scanner_tariff")
+    scans_rem = user.get("scans_remaining")
+    if scans_rem is not None:
+        limit_line = f"Осталось проверок: {scans_rem} шт."
+    else:
+        exp_str = user.get("scanner_expires_at")
+        fmt = '%d.%m.%Y %H:%M' if tariff == "trial_99" else '%d.%m.%Y'
+        exp_date = datetime.fromisoformat(exp_str).strftime(fmt) if exp_str else "—"
+        limit_line = f"Активен до: {exp_date}"
+
+    if tariff == "trial_99":
         text = (
             f"👤 Имя: {user_name}\n"
             f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: ⚡ Тест-драйв сканера (7 проверок, без клуба)\n"
-            f"Активен до: {exp_date}\n\n"
-            f"Продлить на 30 дней с доступом в закрытый клуб:"
+            f"Тариф: ⚡ Тест-драйв сканера (7 проверок)\n"
+            f"{limit_line}\n\n"
+            f"Докупить пакет проверок:"
         )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
-        await message.answer(text, reply_markup=kb)
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False))
+        return text, kb, None
 
-    elif user.get("scanner_tariff") == "audit_1000":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y')
+    if tariff == "audit_1000":
         text = (
             f"👤 Имя: {user_name}\n"
             f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: 💳 Базовый + Закрытый клуб\n"
-            f"Активен до: {exp_date}\n\n"
-            f"Продлить или повысить тариф:"
+            f"Тариф: 💳 Базовый пакет (50 проверок)\n"
+            f"{limit_line}\n\n"
+            f"Докупить или повысить тариф:"
         )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")],
-            [InlineKeyboardButton(text="💳 Продлить Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")]
-        ])
-        await message.answer(text, reply_markup=kb)
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False, protocol_first=True))
+        return text, kb, None
 
-    elif user.get("scanner_tariff") == "protocol_2500":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y')
+    if tariff == "protocol_2500":
         count = db.count_approved_products(telegram_id)
         text = (
             f"👤 Имя: {user_name}\n"
             f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: 💎 Полный протокол + Закрытый клуб\n"
-            f"Активен до: {exp_date}\n"
+            f"Тариф: 💎 Полный протокол (70 проверок + сборка ухода)\n"
+            f"{limit_line}\n"
             f"Одобренных средств в вашей схеме: {count} шт."
         )
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🗂 Моя собранная база", callback_data="btn_my_base")],
-            [InlineKeyboardButton(text="💎 Продлить Полный протокол (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
+            [InlineKeyboardButton(text="💎 Докупить Протокол (70 проверок) — 2 500 ₽", callback_data="pay_restore_90")]
         ])
-        await message.answer(text, reply_markup=kb)
+        return text, kb, None
 
-    elif user.get("scanner_tariff") == "pdf_4900":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y')
+    if tariff == "pdf_4900":
         text = (
             f"👤 Имя: {user_name}\n"
             f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: 👑 VIP PDF-протокол + Закрытый клуб\n"
-            f"Активен до: {exp_date}"
+            f"Тариф: 👑 VIP PDF-протокол\n"
+            f"{limit_line}"
         )
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💬 Перейти к Марии", url=f"https://t.me/{MARIYA_USERNAME}")],
-            [InlineKeyboardButton(text="💎 Продлить Полный протокол (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
+            [InlineKeyboardButton(text="💎 Пакет Протокол (70 проверок) — 2 500 ₽", callback_data="pay_restore_90")]
         ])
-        await message.answer(text, reply_markup=kb)
+        return text, kb, None
 
-    else:
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y') if user.get("scanner_expires_at") else "—"
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Статус доступа: Активен до {exp_date}"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")]
-        ])
-        await message.answer(text, reply_markup=kb)
+    text = (
+        f"👤 Имя: {user_name}\n"
+        f"Ваши диагностические маркеры: {tags_str}\n"
+        f"Статус доступа: {limit_line}"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False, protocol_first=True))
+    return text, kb, None
+
+
+@dp.message(F.text == "/profile")
+async def cmd_profile(message: types.Message, state: FSMContext):
+    await state.clear()
+    text, kb, parse_mode = build_profile_view(message.chat.id)
+    await message.answer(text, reply_markup=kb, parse_mode=parse_mode)
 
 
 @dp.callback_query(F.data == "btn_check_new")
@@ -1134,11 +986,7 @@ async def handle_back_to_profile(callback: types.CallbackQuery, state: FSMContex
 async def cmd_tariffs(message: types.Message, state: FSMContext = None):
     if state:
         await state.clear()
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-        [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-        [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-    ])
+    kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=True))
     await message.answer(PAYWALL_TEXT, reply_markup=kb, parse_mode="HTML")
 
 
@@ -1183,14 +1031,12 @@ async def handle_payment_return(message: types.Message):
 
         _amount = _AMOUNT_MAP[tariff_type]
         db.save_payment(order_id, telegram_id, _amount, tariff_type)
-        db.clear_channel_kicked(telegram_id)
         db.cancel_single_notification(telegram_id, "abandoned_cart")
 
         if tariff_type == "pdf_4900":
             db.cancel_retention_notifications(telegram_id)
             db.set_maria_order_status(telegram_id, "completed_vip")
             db.update_user_subscription(telegram_id, "pdf_4900", 30)
-            _label = "PDF-протокол"
 
             await message.answer(
                 "🎉 Оплата PDF-протокола (4 900 ₽) успешно получена!\n\n"
@@ -1209,47 +1055,25 @@ async def handle_payment_return(message: types.Message):
             except Exception:
                 pass
 
-        elif tariff_type == "trial_99":
-            new_expires = db.update_user_subscription(telegram_id, "trial_99", 3)
-            db.cancel_retention_notifications(telegram_id)
-            db.schedule_renewal_notification(telegram_id, "trial_99", new_expires)
-            _label = "Тест-драйв"
-            _exp_str = datetime.fromisoformat(new_expires).strftime("%d.%m.%Y %H:%M")
-            await message.answer(
-                f"🎉 Оплата тест-драйва (99 ₽) успешно получена!\n\n"
-                f"Доступ к сканеру продлён и активен до <b>{_exp_str}</b>.\n"
-                f"Проверьте свой профиль командой /profile или сразу отправьте состав средства 👇",
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="🔍 Проверить средство", callback_data="btn_check_new")]
-                ]),
-                parse_mode="HTML"
-            )
-
         else:
-            new_expires = db.update_user_subscription(telegram_id, tariff_type, 30)
+            scan_pack = db.TARIFF_SCAN_LIMITS.get(tariff_type, 50)
+            new_rem = db.add_user_scans(telegram_id, tariff_type, scan_pack)
             db.cancel_retention_notifications(telegram_id)
-            db.schedule_renewal_notification(telegram_id, tariff_type, new_expires)
-            _label = "Базовый + Клуб" if tariff_type == "audit_1000" else "Полный протокол + Клуб"
-            _exp_str = datetime.fromisoformat(new_expires).strftime("%d.%m.%Y")
+            _pack_titles = {
+                "trial_99": "тест-драйва (7 проверок)",
+                "audit_1000": "«Базового пакета» (50 проверок)",
+                "protocol_2500": "«Полного протокола» (70 проверок)",
+            }
+            _title = _pack_titles.get(tariff_type, "пакета проверок")
             await message.answer(
-                f"🎉 Оплата успешно получена!\n\n"
-                f"Доступ продлён и активен до <b>{_exp_str}</b>.\n"
+                f"🎉 Оплата {_title} успешно получена!\n\n"
+                f"Начислено проверок: <b>+{scan_pack}</b> (всего доступно: <b>{new_rem} шт.</b>).\n"
                 f"Проверьте свой профиль командой /profile или сразу отправьте состав средства 👇",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="🔍 Проверить средство", callback_data="btn_check_new")]
                 ]),
                 parse_mode="HTML"
             )
-
-        # Выдача одноразовой ссылки в закрытый клуб (ТОЛЬКО для тарифов с клубом, без тест-драйва)
-        if tariff_type != "trial_99":
-            _u = db.get_user(telegram_id)
-            if _u and _u.get("scanner_expires_at"):
-                try:
-                    _exp = datetime.fromisoformat(_u["scanner_expires_at"])
-                    await grant_channel_access(telegram_id, _label, _exp)
-                except Exception as e:
-                    logger.error(f"grant_channel_access (return) failed: {e}")
 
     except Exception as e:
         logger.error(f"Ошибка при возврате с оплаты: {e}")
@@ -1329,48 +1153,6 @@ async def cmd_start(message: types.Message, state: FSMContext):
         "Также вы можете забрать готовый уход от Марии, нажав на кнопку внизу.",
         reply_markup=get_mode_keyboard()
     )
-
-
-@dp.message(StateFilter("*"), F.text.in_(CHECKUP_VARIANTS))
-async def handle_checkup_menu_btn(message: types.Message):
-    logger.info(f"📊 FUNNEL [checkup_btn_clicked] user={message.from_user.id}")
-    text = (
-        "Приветствую 🫂\n\n"
-        "Забирайте полезную статью с полным чекапом на 50 показателей со скидкой (всего за 1 499 ₽ вместо 4 422 ₽) 🎁\n\n"
-        "🎟 Промокод на скидку: <code>SKINPROTOKOL55</code>\n"
-        "<i>(нажмите на промокод, чтобы скопировать)</i>\n\n"
-        "🎁 Код на 20 000 бонусов: <code>MRSL-2026</code>\n"
-        "<i>(нажмите на код, чтобы скопировать)</i>\n\n"
-        "Пошаговая инструкция — по кнопке ниже 👇🏻"
-    )
-    await message.answer(
-        text,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="ПОЛУЧИТЬ ЧЕКАП (1 499 ₽)", url=CHECKUP_ARTICLE_URL)]
-        ]),
-        parse_mode="HTML"
-    )
-
-
-@dp.callback_query(F.data == "checkup_get_article")
-async def handle_checkup_get_article(callback: types.CallbackQuery):
-    logger.info(f"📊 FUNNEL [checkup_article_opened] user={callback.from_user.id}")
-    text = (
-        "Отлично! Нажимайте на кнопку ниже, чтобы получить чекап за 1 499 ₽👇🏻\n\n"
-        "🎟 Промокод на скидку: <code>SKINPROTOKOL55</code> <i>(нажмите, чтобы скопировать)</i>\n"
-        "🎁 Код на 20 000 бонусов: <code>MRSL-2026</code> <i>(нажмите, чтобы скопировать)</i>"
-    )
-    await callback.message.answer(
-        text,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="📄 Получить чекап за 1 499 ₽", url=CHECKUP_ARTICLE_URL)]
-        ]),
-        parse_mode="HTML"
-    )
-    try:
-        await callback.answer()
-    except Exception:
-        pass
 
 
 @dp.message(F.text.lower() == "бокс")
@@ -1490,8 +1272,8 @@ async def pay_pdf_4900(callback: types.CallbackQuery):
 
 _PRODUCT_NAMES = {
     "trial_99": "Тест-драйв сканера (7 проверок)",
-    "audit_1000": "Базовый + Закрытый клуб (30 дней)",
-    "protocol_2500": "Полный протокол + Клуб (30 дней)",
+    "audit_1000": "Базовый пакет сканера (50 проверок)",
+    "protocol_2500": "Полный протокол (70 проверок + сборка ухода)",
     "pdf_4900": "Персональный PDF-протокол",
 }
 
@@ -1535,9 +1317,9 @@ async def pay_trial_99(callback: types.CallbackQuery):
     db.schedule_single_notification(telegram_id, "abandoned_cart", datetime.now() + timedelta(minutes=35))
     await callback.message.answer(
         "⚡ <b>Тест-драйв сканера (7 проверок) — 99 ₽</b>\n\n"
-        "• Проверка 7 любых баночек (по фото или с ЗЯ, WB, Ozon) под профиль вашей кожи в течение 3 дней.\n"
-        "• Только сканер, без доступа в закрытый клуб.\n\n"
-        "После успешной оплаты доступ активируется автоматически 👇",
+        "• Проверка 7 любых средств (по фото или с ЗЯ, WB, Ozon) под профиль вашей кожи.\n"
+        "• Только сканер, без сборки протокола.\n\n"
+        "После успешной оплаты проверки начислятся автоматически 👇",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 Оплатить 99 ₽", url=link)]
         ]),
@@ -1552,9 +1334,9 @@ async def pay_audit_30(callback: types.CallbackQuery):
     link = await generate_prodamus_link(telegram_id, 1000, "audit_1000")
     db.schedule_single_notification(telegram_id, "abandoned_cart", datetime.now() + timedelta(minutes=35))
     await callback.message.answer(
-        "💳 <b>Базовый + Закрытый клуб (30 дней) — 1 000 ₽ (хит)</b>\n\n"
-        "• Безлимит на проверки в ЗЯ, WB и Ozon на 30 дней.\n"
-        "• Доступ в закрытый клуб Skin Protokol: готовые рабочие связки, ссылки на магазины со спецпредложениями, «черный список» пустышек и обратная связь.\n\n"
+        "💳 <b>Базовый пакет (50 проверок) — 1 000 ₽ (хит)</b>\n\n"
+        "• 50 проверок любых средств по фото или составу с ЗЯ, WB и Ozon под профиль вашей кожи.\n"
+        "• Проверки не сгорают по времени — тратьте в удобном темпе.\n\n"
         "Нажмите кнопку ниже для перехода к оплате:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 Перейти к оплате 1 000 ₽", url=link)]
@@ -1563,14 +1345,16 @@ async def pay_audit_30(callback: types.CallbackQuery):
     )
     await callback.answer()
 
+
 @dp.callback_query(F.data == "pay_restore_90")
 async def pay_restore_90(callback: types.CallbackQuery):
     telegram_id = callback.from_user.id
     link = await generate_prodamus_link(telegram_id, 2500, "protocol_2500")
     db.schedule_single_notification(telegram_id, "abandoned_cart", datetime.now() + timedelta(minutes=35))
     await callback.message.answer(
-        "💎 <b>Полный протокол + Клуб (30 дней) — 2 500 ₽</b>\n\n"
-        "• Всё, что в «Базовом» + Роман запоминает всю вашу косметичку, находит конфликты активов (чтобы не сжечь кожу) и показывает, чего не хватает в уходе.\n\n"
+        "💎 <b>Полный протокол (70 проверок + сборка ухода) — 2 500 ₽</b>\n\n"
+        "• 70 проверок любых средств + Роман запоминает всю вашу косметичку, "
+        "находит конфликты активов (чтобы не сжечь кожу) и показывает, чего не хватает в уходе.\n\n"
         "Нажмите кнопку ниже для перехода к оплате:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="💳 Перейти к оплате 2 500 ₽", url=link)]
@@ -2010,6 +1794,97 @@ async def _check_bad_bottles_alarm(message: types.Message, telegram_id: int, use
     return
 
 
+async def _handle_post_scan_flow(
+    reply_msg: types.Message,
+    loading_msg: types.Message,
+    state: FSMContext,
+    user: dict,
+    clean_text: str,
+    record_id,
+    is_protocol: bool,
+    source_label: str,
+    status: str,
+    category: str,
+    tariff: str,
+    is_demo: bool = False,
+) -> None:
+    """Единая обработка списания лимита, вывода вердикта, матрицы протокола и следующего шага."""
+    telegram_id = user["telegram_id"]
+    is_unlimited = (telegram_id in UNLIMITED_IDS)
+    has_sub = db.has_active_subscription(user)
+
+    if is_demo:
+        await loading_msg.edit_text(clean_text)
+        await reply_msg.answer(
+            "💡 <b>Это был демонстрационный разбор.</b> Ваш бесплатный лимит не списан!\n\n"
+            "Теперь проверьте свой крем. Выберите категорию средства 👇",
+            reply_markup=get_category_4_keyboard(),
+            parse_mode="HTML"
+        )
+        await state.set_state(Form.waiting_for_composition)
+        return
+
+    paid_exhausted = False
+    paid_left = None
+
+    if is_unlimited:
+        await loading_msg.edit_text(clean_text)
+        await reply_msg.answer("👑 Режим безлимита: проверок не ограничено.")
+    elif not has_sub:
+        db.increment_free_scans_used(telegram_id)
+        updated_user = db.get_or_create_user(telegram_id)
+        remaining = 2 - updated_user.get("free_scans_used", 0)
+
+        await loading_msg.edit_text(clean_text)
+
+        if remaining == 1:
+            await reply_msg.answer(WARMUP_TEXT, reply_markup=get_category_4_keyboard(), parse_mode="HTML")
+            await state.update_data(category=None, photo_urls=[])
+            return
+        elif remaining <= 0:
+            db.schedule_retention_notifications(telegram_id)
+            await send_paywall(reply_msg)
+            await state.update_data(category=None, photo_urls=[])
+            return
+    else:
+        paid_left = db.decrement_paid_scan(telegram_id)
+        if paid_left is not None:
+            verdict_text = f"{clean_text}\n\n📊 Осталось проверок по пакету: {paid_left} шт."
+            if paid_left <= 0:
+                paid_exhausted = True
+        else:
+            verdict_text = clean_text
+        await loading_msg.edit_text(verdict_text)
+
+    logger.info(
+        f"🎛 КНОПКИ {source_label}: is_protocol={is_protocol}, record_id={record_id}, "
+        f"status={status!r}, category={category!r}, tariff={tariff!r}, paid_left={paid_left!r}"
+    )
+    if is_protocol and record_id:
+        matrix = build_system_matrix(telegram_id)
+        if matrix:
+            await reply_msg.answer(matrix, parse_mode="HTML")
+    await state.update_data(category=None, photo_urls=[])
+
+    if is_protocol and record_id:
+        save_skip_kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Оставляю в уходе", callback_data=f"save_product:{record_id}"),
+            InlineKeyboardButton(text="🔍 Ищу дальше", callback_data=f"skip_product:{record_id}"),
+        ]])
+        await reply_msg.answer("Добавить это средство в вашу базу ухода?", reply_markup=save_skip_kb)
+        if paid_exhausted:
+            await reply_msg.answer("⚠️ Это была последняя проверка в вашем пакете. Чтобы продолжить аудит средств, выберите новый пакет 👇")
+            await send_paywall(reply_msg)
+    elif paid_exhausted:
+        await reply_msg.answer("⚠️ Это была последняя проверка в вашем пакете. Чтобы продолжить аудит средств, выберите новый пакет 👇")
+        await send_paywall(reply_msg)
+    else:
+        await reply_msg.answer(
+            "Проверим следующее средство? Выберите категорию 👇",
+            reply_markup=get_category_4_keyboard()
+        )
+
+
 async def perform_analysis(message: types.Message, state: FSMContext, user: dict, composition: str, category: str, is_demo: bool = False):
     telegram_id = user["telegram_id"]
     user_name = await _resolve_user_name(message, state, user)
@@ -2105,64 +1980,20 @@ async def perform_analysis(message: types.Message, state: FSMContext, user: dict
             has_sub = db.has_active_subscription(user)
             is_protocol = is_unlimited or (user.get("scanner_tariff") == "protocol_2500" and has_sub)
 
-            if is_demo:
-                await loading_msg.edit_text(clean_text)
-                await message.answer(
-                    "💡 <b>Это был демонстрационный разбор.</b> Ваш бесплатный лимит не списан!\n\n"
-                    "Теперь проверьте свой крем. Выберите категорию средства 👇",
-                    reply_markup=get_category_4_keyboard(),
-                    parse_mode="HTML"
-                )
-                await state.set_state(Form.waiting_for_composition)
-                return
-            elif is_unlimited:
-                await loading_msg.edit_text(clean_text)
-                await message.answer("👑 Режим безлимита: проверок не ограничено.")
-            elif not has_sub:
-                db.increment_free_scans_used(telegram_id)
-                updated_user = db.get_or_create_user(telegram_id)
-                remaining = 2 - updated_user.get("free_scans_used", 0)
-
-                await loading_msg.edit_text(clean_text)
-
-                if remaining == 1:
-                    await message.answer(WARMUP_TEXT, reply_markup=get_category_4_keyboard(), parse_mode="HTML")
-                    await state.update_data(category=None, photo_urls=[])
-                    return
-                elif remaining <= 0:
-                    db.schedule_retention_notifications(telegram_id)
-                    await send_paywall(message)
-                    await state.update_data(category=None, photo_urls=[])
-                    return
-            else:
-                await loading_msg.edit_text(clean_text)
-            logger.info(f"🎛 КНОПКИ perform_analysis: is_protocol={is_protocol}, record_id={record_id}, status={status!r}, category={category!r}, tariff={tariff!r}")
-            if is_protocol and record_id:
-                matrix = build_system_matrix(telegram_id)
-                if matrix:
-                    await message.answer(matrix, parse_mode="HTML")
-            await state.update_data(category=None, photo_urls=[])
-
-            if is_protocol and record_id:
-                save_skip_kb = InlineKeyboardMarkup(inline_keyboard=[[
-                    InlineKeyboardButton(
-                        text="✅ Оставляю в уходе",
-                        callback_data=f"save_product:{record_id}"
-                    ),
-                    InlineKeyboardButton(
-                        text="🔍 Ищу дальше",
-                        callback_data=f"skip_product:{record_id}"
-                    ),
-                ]])
-                await message.answer(
-                    "Добавить это средство в вашу базу ухода?",
-                    reply_markup=save_skip_kb
-                )
-            else:
-                await message.answer(
-                    "Проверим следующее средство? Выберите категорию 👇",
-                    reply_markup=get_category_4_keyboard()
-                )
+            await _handle_post_scan_flow(
+                reply_msg=message,
+                loading_msg=loading_msg,
+                state=state,
+                user=user,
+                clean_text=clean_text,
+                record_id=record_id,
+                is_protocol=is_protocol,
+                source_label="perform_analysis",
+                status=status,
+                category=category,
+                tariff=tariff,
+                is_demo=is_demo,
+            )
 
         except Exception as e:
             logger.error(f"Ошибка анализа: {e}")
@@ -2412,55 +2243,20 @@ async def analyze_photos(callback: types.CallbackQuery, state: FSMContext):
         has_sub = db.has_active_subscription(user)
         is_protocol = is_unlimited or (user.get("scanner_tariff") == "protocol_2500" and has_sub)
 
-        if is_unlimited:
-            await loading_msg.edit_text(clean_text)
-            await callback.message.answer("👑 Режим безлимита: проверок не ограничено.")
-        elif not has_sub:
-            db.increment_free_scans_used(telegram_id)
-            updated_user = db.get_or_create_user(telegram_id)
-            remaining = 2 - updated_user.get("free_scans_used", 0)
-
-            await loading_msg.edit_text(clean_text)
-
-            if remaining == 1:
-                await callback.message.answer(WARMUP_TEXT, reply_markup=get_category_4_keyboard(), parse_mode="HTML")
-                await state.update_data(category=None, photo_urls=[])
-                return
-            elif remaining <= 0:
-                db.schedule_retention_notifications(telegram_id)
-                await send_paywall(callback.message)
-                await state.update_data(category=None, photo_urls=[])
-                return
-        else:
-            await loading_msg.edit_text(clean_text)
-        logger.info(f"🎛 КНОПКИ analyze_photos: is_protocol={is_protocol}, record_id={record_id}, status={status!r}, category={category!r}, tariff={tariff!r}")
-        if is_protocol and record_id:
-            matrix = build_system_matrix(telegram_id)
-            if matrix:
-                await callback.message.answer(matrix, parse_mode="HTML")
-
-        await state.update_data(category=None, photo_urls=[])
-
-        if is_protocol and record_id:
-            save_skip_kb = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(
-                    text="✅ Оставляю в уходе",
-                    callback_data=f"save_product:{record_id}"
-                ),
-                InlineKeyboardButton(
-                    text="🔍 Ищу дальше",
-                    callback_data=f"skip_product:{record_id}"
-                ),
-            ]])
-            await callback.message.answer(
-                "Добавить это средство в вашу базу ухода?",
-                reply_markup=save_skip_kb
-            )
-        else:
-            await callback.message.answer(
-                "Проверим следующее средство? Выберите категорию 👇",
-                reply_markup=get_category_4_keyboard()
-            )
+        await _handle_post_scan_flow(
+            reply_msg=callback.message,
+            loading_msg=loading_msg,
+            state=state,
+            user=user,
+            clean_text=clean_text,
+            record_id=record_id,
+            is_protocol=is_protocol,
+            source_label="analyze_photos",
+            status=status,
+            category=category,
+            tariff=tariff,
+            is_demo=False,
+        )
 
 
 @dp.message(StateFilter(Form.waiting_for_composition))
@@ -2475,9 +2271,6 @@ async def process_composition(message: types.Message, state: FSMContext):
         return
     if text == "🔍 Проверить новое средство":
         await gather_care_start(message, state)
-        return
-    if text in CHECKUP_VARIANTS:
-        await handle_checkup_menu_btn(message)
         return
 
     data = await state.get_data()
@@ -2555,105 +2348,8 @@ async def menu_handler(message: types.Message, state: FSMContext):
 @dp.callback_query(F.data == "menu_profile")
 async def menu_profile(callback: types.CallbackQuery, state: FSMContext):
     await safe_delete(callback.message)
-    telegram_id = callback.from_user.id
-    user = db.get_or_create_user(telegram_id)
-    user_name = db.get_user_name(telegram_id) or "Клиент"
-    tags_str = _translate_tags(user.get("user_tags", []))
-
-    if telegram_id in UNLIMITED_IDS:
-        count = db.count_approved_products(telegram_id)
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"👑 Режим: Безлимитный доступ (владелец)\n"
-            f"Одобренных средств в вашей схеме: {count} шт."
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🗂 Моя собранная база", callback_data="btn_my_base")]
-        ])
-        await callback.message.answer(text, reply_markup=kb)
-    elif not db.has_active_subscription(user):
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Статус доступа: Неактивен (Использовано бесплатных проверок: {user.get('free_scans_used', 0)} из 2).\n\n"
-            f"<b>Выберите формат работы:</b>"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
-        await callback.message.answer(text, reply_markup=kb, parse_mode="HTML")
-    elif user.get("scanner_tariff") == "trial_99":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y %H:%M')
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: ⚡ Тест-драйв сканера (7 проверок, без клуба)\n"
-            f"Активен до: {exp_date}\n\n"
-            f"Продлить на 30 дней с доступом в закрытый клуб:"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")],
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
-        await callback.message.answer(text, reply_markup=kb)
-    elif user.get("scanner_tariff") == "audit_1000":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y')
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: 💳 Базовый + Закрытый клуб\n"
-            f"Активен до: {exp_date}\n\n"
-            f"Продлить или повысить тариф:"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")],
-            [InlineKeyboardButton(text="💳 Продлить Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")]
-        ])
-        await callback.message.answer(text, reply_markup=kb)
-    elif user.get("scanner_tariff") == "protocol_2500":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y')
-        count = db.count_approved_products(telegram_id)
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: 💎 Полный протокол + Закрытый клуб\n"
-            f"Активен до: {exp_date}\n"
-            f"Одобренных средств в вашей схеме: {count} шт."
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🗂 Моя собранная база", callback_data="btn_my_base")],
-            [InlineKeyboardButton(text="💎 Продлить Полный протокол (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
-        await callback.message.answer(text, reply_markup=kb)
-    elif user.get("scanner_tariff") == "pdf_4900":
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y')
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Тариф: 👑 VIP PDF-протокол + Закрытый клуб\n"
-            f"Активен до: {exp_date}"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💬 Перейти к Марии", url=f"https://t.me/{MARIYA_USERNAME}")],
-            [InlineKeyboardButton(text="💎 Продлить Полный протокол (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")]
-        ])
-        await callback.message.answer(text, reply_markup=kb)
-    else:
-        exp_date = datetime.fromisoformat(user["scanner_expires_at"]).strftime('%d.%m.%Y') if user.get("scanner_expires_at") else "—"
-        text = (
-            f"👤 Имя: {user_name}\n"
-            f"Ваши диагностические маркеры: {tags_str}\n"
-            f"Статус доступа: Активен до {exp_date}"
-        )
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💎 Полный протокол + Клуб (30 дн.) — 2 500 ₽", callback_data="pay_restore_90")],
-            [InlineKeyboardButton(text="💳 Базовый + Клуб (30 дн.) — 1 000 ₽", callback_data="pay_audit_30")]
-        ])
-        await callback.message.answer(text, reply_markup=kb)
-
+    text, kb, parse_mode = build_profile_view(callback.from_user.id)
+    await callback.message.answer(text, reply_markup=kb, parse_mode=parse_mode)
     await callback.answer()
 
 
@@ -2734,7 +2430,7 @@ async def menu_mariya(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-KNOWN_BUTTONS = {"📋 Меню", "🔍 Проверить новое средство", "💬 Задать вопрос Марии"}.union(CHECKUP_VARIANTS)
+KNOWN_BUTTONS = {"📋 Меню", "🔍 Проверить новое средство", "💬 Задать вопрос Марии"}
 
 @dp.message(F.text & ~F.text.startswith('/') & ~F.text.in_(KNOWN_BUTTONS))
 async def handle_text_no_state(message: types.Message, state: FSMContext):
@@ -2944,10 +2640,7 @@ async def finish_audit(callback: types.CallbackQuery):
             "пока мы не закроем каждый базовый этап. Продлите доступ, чтобы мы завершили сборку 👇"
         )
 
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💎 Продлить Сборку протокола (30 дн.) — 2500 ₽", callback_data="pay_restore_90")],
-        [InlineKeyboardButton(text="💳 Перейти на базовый Аудит (30 дн.) — 1000 ₽", callback_data="pay_audit_30")]
-    ])
+    kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False, protocol_first=True))
 
     try:
         await callback.message.edit_text(text, reply_markup=kb)
@@ -3040,14 +2733,12 @@ async def prodamus_webhook(request: web.Request):
                     amount = int(float(post_data.get("sum", 0)))
 
                     db.save_payment(order_id, telegram_id, amount, tariff_type)
-                    db.clear_channel_kicked(telegram_id)
                     db.cancel_single_notification(telegram_id, "abandoned_cart")
 
                     if tariff_type == "pdf_4900":
                         db.cancel_retention_notifications(telegram_id)
                         db.set_maria_order_status(telegram_id, "completed_vip")
                         db.update_user_subscription(telegram_id, "pdf_4900", 30)
-                        _label = "PDF-протокол"
                         try:
                             await bot.send_message(
                                 telegram_id,
@@ -3068,44 +2759,24 @@ async def prodamus_webhook(request: web.Request):
                             )
                         except Exception:
                             pass
-                    elif tariff_type == "trial_99":
-                        new_expires = db.update_user_subscription(telegram_id, "trial_99", 3)
-                        db.cancel_retention_notifications(telegram_id)
-                        db.schedule_renewal_notification(telegram_id, "trial_99", new_expires)
-                        _label = "Тест-драйв"
-                        try:
-                            _exp_str = datetime.fromisoformat(new_expires).strftime("%d.%m.%Y %H:%M")
-                            await bot.send_message(
-                                telegram_id,
-                                f"🎉 Оплата тест-драйва получена! Сканер продлён и активен до <b>{_exp_str}</b> без ограничений. Проверьте /profile.",
-                                parse_mode="HTML"
-                            )
-                        except Exception:
-                            pass
                     else:
-                        new_expires = db.update_user_subscription(telegram_id, tariff_type, 30)
+                        scan_pack = db.TARIFF_SCAN_LIMITS.get(tariff_type, 50)
+                        new_rem = db.add_user_scans(telegram_id, tariff_type, scan_pack)
                         db.cancel_retention_notifications(telegram_id)
-                        db.schedule_renewal_notification(telegram_id, tariff_type, new_expires)
-                        _label = "Базовый + Клуб" if tariff_type == "audit_1000" else "Полный протокол + Клуб"
+                        _pack_titles = {
+                            "trial_99": "тест-драйва (7 проверок)",
+                            "audit_1000": "«Базового пакета» (50 проверок)",
+                            "protocol_2500": "«Полного протокола» (70 проверок)",
+                        }
+                        _title = _pack_titles.get(tariff_type, "пакета проверок")
                         try:
-                            _exp_str = datetime.fromisoformat(new_expires).strftime("%d.%m.%Y")
                             await bot.send_message(
                                 telegram_id,
-                                f"🎉 Оплата успешно получена! Доступ продлён и активен до <b>{_exp_str}</b>. Проверьте /profile.",
+                                f"🎉 Оплата {_title} получена! Начислено <b>+{scan_pack} проверок</b> (всего доступно: <b>{new_rem} шт.</b>). Проверьте /profile.",
                                 parse_mode="HTML"
                             )
                         except Exception:
                             pass
-
-                    # Выдача одноразовой ссылки в закрытый клуб (ТОЛЬКО для тарифов с клубом, без тест-драйва)
-                    if tariff_type != "trial_99":
-                        _u = db.get_user(telegram_id)
-                        if _u and _u.get("scanner_expires_at"):
-                            try:
-                                _exp = datetime.fromisoformat(_u["scanner_expires_at"])
-                                await grant_channel_access(telegram_id, _label, _exp)
-                            except Exception as e:
-                                logger.error(f"grant_channel_access (webhook) failed: {e}")
                 
         return web.Response(text="success")
     except Exception as e:
@@ -3114,7 +2785,6 @@ async def prodamus_webhook(request: web.Request):
 
 async def main():
     asyncio.create_task(retention_worker())
-    asyncio.create_task(channel_worker())
 
     try:
         await bot.set_my_commands([

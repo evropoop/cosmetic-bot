@@ -46,6 +46,8 @@ def init_db():
                 "channel_kicked_at"]:
         if col not in columns:
             cursor.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+    if "scans_remaining" not in columns:
+        cursor.execute("ALTER TABLE users ADD COLUMN scans_remaining INTEGER")
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS approved_products (
@@ -139,7 +141,8 @@ def get_user(telegram_id: int):
     cursor.execute("""
         SELECT telegram_id, username, user_name, user_tags, medical_note,
                free_scans_used, scanner_tariff, scanner_expires_at, scans_today, scans_month,
-               maria_order_status, last_activity_at, survey_done, survey_completed_at, bad_bottles_in_a_row
+               maria_order_status, last_activity_at, survey_done, survey_completed_at,
+               bad_bottles_in_a_row, scans_remaining
         FROM users WHERE telegram_id = ?
     """, (telegram_id,))
     row = cursor.fetchone()
@@ -154,7 +157,8 @@ def get_user(telegram_id: int):
         "scans_today": row[8] or 0, "scans_month": row[9] or 0,
         "maria_order_status": row[10] or "none", "last_activity_at": row[11],
         "survey_done": row[12], "survey_completed_at": row[13],
-        "bad_bottles_in_a_row": row[14] or 0
+        "bad_bottles_in_a_row": row[14] or 0,
+        "scans_remaining": row[15],
     }
 
 
@@ -167,7 +171,7 @@ def get_or_create_user(telegram_id: int, username: str = None):
     cursor = conn.cursor()
     now = datetime.now().isoformat()
     cursor.execute(
-        "INSERT INTO users (telegram_id, username, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        "INSERT INTO users (telegram_id, username, scans_remaining, created_at, updated_at) VALUES (?, ?, 0, ?, ?)",
         (telegram_id, username, now, now)
     )
     conn.commit()
@@ -178,7 +182,7 @@ def get_or_create_user(telegram_id: int, username: str = None):
         "free_scans_used": 0, "scanner_tariff": "none", "scanner_expires_at": None,
         "scans_today": 0, "scans_month": 0, "maria_order_status": "none",
         "last_activity_at": None, "survey_done": 0, "survey_completed_at": None,
-        "bad_bottles_in_a_row": 0
+        "bad_bottles_in_a_row": 0, "scans_remaining": 0,
     }
 
 
@@ -411,6 +415,81 @@ def save_payment(payment_id: str, telegram_id: int, amount: int, tariff_type: st
         conn.close()
 
 
+TARIFF_RANKS = {
+    "none": 0,
+    "free": 0,
+    "trial_99": 1,
+    "audit_1000": 2,
+    "protocol_2500": 3,
+    "pdf_4900": 4,
+}
+
+TARIFF_SCAN_LIMITS = {
+    "trial_99": 7,
+    "audit_1000": 50,
+    "protocol_2500": 70,
+}
+
+
+def add_user_scans(telegram_id: int, tariff: str, scan_count: int) -> int:
+    """Начисляет пакет проверок пользователю (суммируется с остатком)."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT scanner_tariff, scans_remaining, scanner_expires_at FROM users WHERE telegram_id = ?",
+        (telegram_id,)
+    )
+    row = cursor.fetchone()
+
+    now = datetime.now()
+    current_tariff = "none"
+    current_scans = 0
+    has_legacy_active = False
+
+    if row:
+        current_tariff = row[0] or "none"
+        current_scans = row[1] if row[1] is not None else 0
+        if row[1] is None and row[2]:
+            try:
+                has_legacy_active = datetime.fromisoformat(row[2]) > now
+            except Exception:
+                pass
+
+    new_remaining = max(0, current_scans) + scan_count
+
+    if (current_scans > 0 or has_legacy_active) and TARIFF_RANKS.get(current_tariff, 0) > TARIFF_RANKS.get(tariff, 0):
+        target_tariff = current_tariff
+    else:
+        target_tariff = tariff
+
+    cursor.execute(
+        "UPDATE users SET scanner_tariff = ?, scans_remaining = ?, scanner_expires_at = NULL, updated_at = ? WHERE telegram_id = ?",
+        (target_tariff, new_remaining, now.isoformat(), telegram_id)
+    )
+    conn.commit()
+    conn.close()
+    return new_remaining
+
+
+def decrement_paid_scan(telegram_id: int):
+    """Списывает 1 платную проверку. Возвращает новый остаток или None для старых безлимитных подписок."""
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT scans_remaining FROM users WHERE telegram_id = ?", (telegram_id,))
+    row = cursor.fetchone()
+    if not row or row[0] is None:
+        conn.close()
+        return None
+    new_val = max(0, int(row[0]) - 1)
+    cursor.execute(
+        "UPDATE users SET scans_remaining = ?, updated_at = ? WHERE telegram_id = ?",
+        (new_val, datetime.now().isoformat(), telegram_id)
+    )
+    conn.commit()
+    conn.close()
+    return new_val
+
+
 def update_user_subscription(telegram_id: int, tariff: str, days: int = 30):
     conn = get_connection()
     cursor = conn.cursor()
@@ -439,16 +518,6 @@ def update_user_subscription(telegram_id: int, tariff: str, days: int = 30):
     new_expires_dt = base_date + timedelta(days=days)
     expires_at = new_expires_dt.isoformat()
 
-    # Иерархия тарифов (чтобы при покупке доп. дней не понижать уровень тарифа)
-    TARIFF_RANKS = {
-        "none": 0,
-        "free": 0,
-        "trial_99": 1,
-        "audit_1000": 2,
-        "protocol_2500": 3,
-        "pdf_4900": 4
-    }
-
     if base_date > now and TARIFF_RANKS.get(current_tariff, 0) > TARIFF_RANKS.get(tariff, 0):
         target_tariff = current_tariff
     else:
@@ -464,7 +533,22 @@ def update_user_subscription(telegram_id: int, tariff: str, days: int = 30):
 
 
 def has_active_subscription(user: dict) -> bool:
-    if user.get("scanner_tariff") in ["audit_1000", "protocol_2500", "trial_99", "pdf_4900"]:
+    tariff = user.get("scanner_tariff")
+    if tariff in ["audit_1000", "protocol_2500", "trial_99"]:
+        scans_rem = user.get("scans_remaining")
+        if scans_rem is not None:
+            return scans_rem > 0
+        # Обратная совместимость для подписок по дате, купленных до перехода на количество проверок
+        exp = user.get("scanner_expires_at")
+        if exp:
+            try:
+                return datetime.fromisoformat(exp) > datetime.now()
+            except Exception:
+                return False
+    elif tariff == "pdf_4900":
+        scans_rem = user.get("scans_remaining")
+        if scans_rem is not None and scans_rem > 0:
+            return True
         exp = user.get("scanner_expires_at")
         if exp:
             try:
