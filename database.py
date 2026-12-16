@@ -427,12 +427,13 @@ TARIFF_RANKS = {
 TARIFF_SCAN_LIMITS = {
     "trial_99": 7,
     "audit_1000": 50,
-    "protocol_2500": 70,
+    "protocol_2500": 150,
 }
 
 
 def add_user_scans(telegram_id: int, tariff: str, scan_count: int) -> int:
     """Начисляет пакет проверок пользователю (суммируется с остатком)."""
+    get_or_create_user(telegram_id)
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute(
