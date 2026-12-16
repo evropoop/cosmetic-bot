@@ -326,9 +326,6 @@ def get_mariya_payment_keyboard(user_name: str, user_id: int):
 
 PAYWALL_TEXT = (
     "<b>Выберите пакет проверок:</b>\n\n"
-    "⚡ <b>Тест-драйв (7 проверок) — 99 ₽</b>\n"
-    "Проверка 7 любых средств (по фото или с ЗЯ, WB, Ozon) под профиль вашей кожи. "
-    "Без сборки единого протокола.\n\n"
     "💳 <b>Базовый пакет (50 проверок) — 1 000 ₽ (хит)</b>\n"
     "50 проверок любых средств (по фото и в ЗЯ, WB, Ozon) под профиль вашей кожи. "
     "Хватит на аудит всей домашней полки и дальнейшие покупки без ограничений по дням.\n\n"
@@ -340,25 +337,18 @@ PAYWALL_TEXT = (
 
 WARMUP_TEXT = (
     "🤖 Роман Андреевич: В будущем вы сможете продолжить работу со мной в удобном формате:\n\n"
-    "⚡ <b>Тест-драйв (7 проверок) — 99 ₽</b> — базовый сканер составов.\n"
     "💳 <b>Базовый пакет (50 проверок) — 1 000 ₽</b> — 50 проверок под профиль вашей кожи.\n"
     "💎 <b>Полный протокол (150 проверок) — 2 500 ₽</b> — 150 проверок + ведение всей косметички и контроль конфликтов.\n\n"
     "🎁 Но у вас осталась еще 1 бесплатная попытка! Какую категорию проверим следующей?"
 )
 
 
-def get_tariff_buttons(include_trial: bool = True, protocol_first: bool = False) -> list:
-    trial_btn = [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")]
+def get_tariff_buttons(include_trial: bool = False, protocol_first: bool = False) -> list:
     audit_btn = [InlineKeyboardButton(text="💳 Базовый (50 проверок) — 1 000 ₽", callback_data="pay_audit_30")]
     protocol_btn = [InlineKeyboardButton(text="💎 Протокол (150 проверок + система) — 2 500 ₽", callback_data="pay_restore_90")]
-    rows = []
-    if include_trial:
-        rows.append(trial_btn)
     if protocol_first:
-        rows.extend([protocol_btn, audit_btn])
-    else:
-        rows.extend([audit_btn, protocol_btn])
-    return rows
+        return [protocol_btn, audit_btn]
+    return [audit_btn, protocol_btn]
 
 
 async def send_paywall(message: types.Message):
@@ -367,7 +357,7 @@ async def send_paywall(message: types.Message):
     user_name = db.get_user_name(tid) or "Клиент"
     text_q = f"Здравствуйте, Мария! Я оплатил(а) доступ, но бот не открылся. Мой ID: #{tid}, Имя: {user_name}."
     url_q = f"https://t.me/{MARIYA_USERNAME}?text={urllib.parse.quote(text_q)}"
-    rows = get_tariff_buttons(include_trial=True)
+    rows = get_tariff_buttons()
     rows.append([InlineKeyboardButton(text="💬 Уже оплатили? Написать Марии", url=url_q)])
     await message.answer(
         PAYWALL_TEXT,
@@ -625,15 +615,14 @@ async def _send_retention_notification(telegram_id: int, notif_type: str):
     # Клавиатуры по типу уведомления
     if notif_type == "abandoned_cart":
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⚡ Тест-драйв (7 проверок) — 99 ₽", callback_data="pay_trial_99")],
-            [InlineKeyboardButton(text="💳 Посмотреть все тарифы", callback_data="show_tariffs")],
+            *get_tariff_buttons(),
             [InlineKeyboardButton(text="💬 Написать Марии", url=f"https://t.me/{MARIYA_USERNAME}")]
         ])
     elif notif_type in ["14d", "42d", "120d", "180d"]:
         # Продажа услуг Марии + тарифы
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📦 Заказать бокс / протокол Марии", url=f"https://t.me/{MARIYA_USERNAME}")],
-            *get_tariff_buttons(include_trial=True)
+            *get_tariff_buttons()
         ])
     elif notif_type == "no_composition_6h":
         kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -641,21 +630,21 @@ async def _send_retention_notification(telegram_id: int, notif_type: str):
             [InlineKeyboardButton(text="💳 Посмотреть тарифы", callback_data="show_tariffs")]
         ])
     elif notif_type == "renewal_audit":
-        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False, protocol_first=True))
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(protocol_first=True))
     elif notif_type == "renewal_trial":
-        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=False))
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons())
     elif notif_type == "renewal_protocol":
         kb = build_stage_keyboard(telegram_id)
     elif notif_type == "reactivation_44d":
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📦 Заказать бокс от Марии", url=f"https://t.me/{MARIYA_USERNAME}")],
-            *get_tariff_buttons(include_trial=True)
+            *get_tariff_buttons()
         ])
     elif notif_type in ["reactivation_30d", "reactivation_75d"]:
-        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=True))
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons())
     else:
-        # Остальные retention (2h..150d) — стандартные тарифы с триалом
-        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons(include_trial=True))
+        # Остальные retention (2h..150d) — актуальные тарифы
+        kb = InlineKeyboardMarkup(inline_keyboard=get_tariff_buttons())
 
     try:
         await bot.send_message(telegram_id, text, reply_markup=kb, parse_mode="HTML")
@@ -1312,20 +1301,9 @@ async def generate_prodamus_link(telegram_id: int, amount: int, tariff_type: str
 
 @dp.callback_query(F.data == "pay_trial_99")
 async def pay_trial_99(callback: types.CallbackQuery):
-    telegram_id = callback.from_user.id
-    link = await generate_prodamus_link(telegram_id, 99, "trial_99")
-    db.schedule_single_notification(telegram_id, "abandoned_cart", datetime.now() + timedelta(minutes=35))
-    await callback.message.answer(
-        "⚡ <b>Тест-драйв сканера (7 проверок) — 99 ₽</b>\n\n"
-        "• Проверка 7 любых средств (по фото или с ЗЯ, WB, Ozon) под профиль вашей кожи.\n"
-        "• Только сканер, без сборки протокола.\n\n"
-        "После успешной оплаты проверки начислятся автоматически 👇",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💳 Оплатить 99 ₽", url=link)]
-        ]),
-        parse_mode="HTML"
-    )
-    await callback.answer()
+    """Старые кнопки тест-драйва в истории чата перенаправляются на актуальные тарифы."""
+    await callback.answer("Тариф «Тест-драйв» больше не действует.")
+    await cmd_tariffs(callback.message)
 
 
 @dp.callback_query(F.data == "pay_audit_30")
