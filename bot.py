@@ -1,6 +1,7 @@
 import hmac
 import hashlib
 import urllib.parse
+import aiohttp
 from aiohttp import web
 import os
 import asyncio
@@ -38,6 +39,10 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", MARIYA_ID))
 PRODAMUS_URL = os.getenv("PRODAMUS_URL")
 PRODAMUS_SECRET = os.getenv("PRODAMUS_SECRET")
 PRODAMUS_SYS = os.getenv("PRODAMUS_SYS")
+ANKETA_WEBHOOK_URL = os.getenv(
+    "ANKETA_WEBHOOK_URL",
+    "https://bot-1783189992-8018-evro-poop.bothost.tech/prodamus_webhook"
+).strip()
 
 UNLIMITED_IDS = [1962088357, 7875791813]  # Owner + Мария (полные права)
 
@@ -2665,7 +2670,8 @@ async def debug_unhandled_callbacks(callback: types.CallbackQuery):
 
 async def prodamus_webhook(request: web.Request):
     try:
-        # Получаем плоские данные из POST-запроса
+        # Считываем raw_body до request.post(), чтобы при необходимости точно переслать запрос в бота «Анкета»
+        raw_body = await request.read()
         post_data = dict(await request.post())
         logger.info(
             f"📥 Prodamus webhook received: order_num={post_data.get('order_num')!r}, "
@@ -2689,6 +2695,34 @@ async def prodamus_webhook(request: web.Request):
         if not HmacHelper.verify(nested_data, PRODAMUS_SECRET, received_sign):
             logger.warning("Prodamus: неверная подпись")
             return web.Response(status=403, text="Invalid signature")
+
+        # Пересылка заказов бота «Анкета» (префикс anketa-) на его собственный домен
+        anketa_order_id = ""
+        for candidate in [post_data.get("order_num"), post_data.get("order_id")]:
+            if candidate and str(candidate).startswith("anketa-"):
+                anketa_order_id = str(candidate)
+                break
+
+        if anketa_order_id and ANKETA_WEBHOOK_URL:
+            forward_headers = {}
+            if request.headers.get("Content-Type"):
+                forward_headers["Content-Type"] = request.headers["Content-Type"]
+            if request.headers.get("Sign"):
+                forward_headers["Sign"] = request.headers["Sign"]
+            elif request.headers.get("sign"):
+                forward_headers["sign"] = request.headers["sign"]
+            try:
+                async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                    async with session.post(ANKETA_WEBHOOK_URL, data=raw_body, headers=forward_headers) as resp:
+                        resp_text = await resp.text()
+                        logger.info(
+                            f"➡️ Forwarded webhook {anketa_order_id!r} to Anketa bot: "
+                            f"status={resp.status}, body={resp_text!r}"
+                        )
+                        return web.Response(status=resp.status, text=resp_text)
+            except Exception as fe:
+                logger.error(f"❌ Forward webhook {anketa_order_id!r} to {ANKETA_WEBHOOK_URL} failed: {fe}")
+                return web.Response(status=502, text="Forward failed")
 
         # Если оплата успешна (ключ может быть payment_status или status - обычно payment_status)
         if post_data.get("payment_status") == "success":
