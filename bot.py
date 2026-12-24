@@ -2683,6 +2683,7 @@ async def prodamus_webhook(request: web.Request):
             or post_data.pop("sign", None)
             or request.headers.get("Sign")
             or request.headers.get("sign")
+            or request.headers.get("Signature")
         )
         
         if not received_sign:
@@ -2707,10 +2708,10 @@ async def prodamus_webhook(request: web.Request):
             forward_headers = {}
             if request.headers.get("Content-Type"):
                 forward_headers["Content-Type"] = request.headers["Content-Type"]
-            if request.headers.get("Sign"):
-                forward_headers["Sign"] = request.headers["Sign"]
-            elif request.headers.get("sign"):
-                forward_headers["sign"] = request.headers["sign"]
+            for h_name in ("Sign", "sign", "Signature"):
+                if request.headers.get(h_name):
+                    forward_headers[h_name] = request.headers[h_name]
+                    break
             try:
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
                     async with session.post(ANKETA_WEBHOOK_URL, data=raw_body, headers=forward_headers) as resp:
